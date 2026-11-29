@@ -1,0 +1,55 @@
+# CLASSROOM-SITE (2026-11-30) — template for .github/workflows/deploy-pages.yml in the classroom site repository
+# (organization minkyumimm-classroom, repository minkyumimm-classroom.github.io).
+#
+# The classroom site holds NO copy of the app. It builds the site from the public student-score-app repository at the
+# commit pinned in SOURCE_COMMIT (40 hex), verifies the build, and publishes it to GitHub Pages. Updating the classroom
+# site = changing SOURCE_COMMIT to an approved commit (one-line change), nothing else.
+name: deploy classroom site
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: [SOURCE_COMMIT, .github/workflows/deploy-pages.yml]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the approved commit
+        id: pin
+        run: |
+          sha="$(tr -d '[:space:]' < SOURCE_COMMIT)"
+          echo "$sha" | grep -Eq '^[0-9a-f]{40}$' || { echo "SOURCE_COMMIT must be a full 40-hex commit"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: minkyumimm-sketch/student-score-app
+          ref: ${{ steps.pin.outputs.sha }}
+          path: src
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build (only the classroom files of that commit)
+        run: node src/tools/build_classroom_site.js src out "${{ steps.pin.outputs.sha }}"
+      - name: Verify (file list, hashes, page marker, no other hosts)
+        run: node src/tools/build_classroom_site.js --verify out
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
